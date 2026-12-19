@@ -1,5 +1,5 @@
 // node tests/engine.test.js
-for (const f of ['../js/engine.js', '../data/a_cars_games.js', '../data/b_gulf_world.js', '../data/c_screen_people.js']) require(f);
+require('../js/engine.js'); for (const f of require('fs').readdirSync(__dirname + '/../data').filter(f => f.endsWith('.js')).sort()) require('../data/' + f);
 const PO = globalThis.PO, assert = require('assert'); let n = 0; const ok = (c, m) => { assert(c, m); n++; };
 const pr = { t: 'T', q: 'Q', p: 1, a: ['Lionel Messi|Messi', 'Cristiano Ronaldo|CR7', 'Ronaldo Nazario|R9', 'Kylian Mbappe', 'The Rock|Dwayne Johnson', 'A$AP Rocky|ASAP Rocky'] };
 ok(PO.match(pr, 'messi').name === 'Lionel Messi'); ok(PO.match(pr, '  LIONEL  MESSI ').name === 'Lionel Messi'); ok(PO.match(pr, 'mbappé').name === 'Kylian Mbappe'); ok(PO.match(pr, 'mbape').name === 'Kylian Mbappe', 'typo');

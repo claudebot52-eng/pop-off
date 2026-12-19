@@ -7,8 +7,15 @@
 
   const S = {
     screen: 'home', name: store.get('name', ''), topics: store.get('topics', null), speed: store.get('speed', 1), lives: store.get('lives', 2),
-    mode: null, me: 0, code: '', game: null, snap: null, peer: null, conn: null, linked: false, status: '', draft: '', lastBad: '', toast: null, snapAt: 0, names: ['', ''], joinCode: (new URLSearchParams(location.search).get('room') || '').toUpperCase(),
+    mode: null, me: 0, code: '', game: null, snap: null, peer: null, conn: null, linked: false, status: '', draft: '', lastBad: '', toast: null, snapAt: 0, names: ['', ''], room: '',
   };
+  // One permanent private room for the two players. It lives in the link (?g=...) and is remembered on the phone.
+  S.room = (new URLSearchParams(location.search).get('g') || store.get('room', '') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 24);
+  function keepUrl() { try { history.replaceState(null, '', location.pathname + (S.room ? '?g=' + S.room : '')); } catch (e) { } }
+  if (S.room) { store.set('room', S.room); keepUrl(); }
+  const inviteUrl = () => location.origin + location.pathname + '?g=' + S.room;
+  function makeRoom() { const a = new Uint32Array(12); crypto.getRandomValues(a); S.room = Array.from(a, n => ALPHA[n % ALPHA.length]).join(''); store.set('room', S.room); keepUrl(); }
+  async function share() { const url = inviteUrl(); try { if (navigator.share) await navigator.share({ title: 'Pop Off', text: 'Our Pop Off game. Open it and we are connected.', url }); else { await navigator.clipboard.writeText(url); toast('Link copied. Send it to your friend.'); } } catch (e) { } }
   const SPEEDS = [{ n: 'Relaxed', base: 22, min: 9 }, { n: 'Normal', base: 15, min: 6 }, { n: 'Fast', base: 10, min: 4 }];
   const allTopics = PO.topics(); if (!S.topics) S.topics = allTopics.slice(); S.topics = S.topics.filter(t => allTopics.includes(t)); if (!S.topics.length) S.topics = allTopics.slice();
 
@@ -57,39 +64,50 @@
     if (!window.Peer) { S.status = 'Could not load the connection library. Check the internet and reload.'; render(); return; }
     if (S.peer) { try { S.peer.destroy(); } catch (e) { } }
     const p = S.peer = id ? new Peer(id) : new Peer();
-    p.on('open', () => cb(p));
-    p.on('error', (e) => { const t = e && e.type; S.status = t === 'unavailable-id' ? 'That code is taken, making a new one...' : t === 'peer-unavailable' ? 'No game with that code. Check it with your friend.' : 'Connection problem (' + (t || 'unknown') + ').'; if (t === 'unavailable-id') return host(); if (S.mode === 'guest' && t === 'peer-unavailable' && S.screen === 'game') return; render(); });
+    p.on('open', () => { if (p === S.peer) cb(p); });
+    p.on('error', (e) => {
+      if (p !== S.peer) return; const t = e && e.type;
+      if (t === 'unavailable-id') return join();                    // friend is already in: join them
+      if (t === 'peer-unavailable') { S.linked = false; S.status = 'Looking for your friend...'; if (S.screen !== 'game') render(); return again(1500); }   // friend left: take over the room
+      S.status = 'Connection problem (' + (t || 'unknown') + '). Retrying...'; if (S.screen === 'lobby') render(); again(3000);
+    });
     p.on('disconnected', () => { try { p.reconnect(); } catch (e) { } });
   }
-  function host() {
-    S.mode = 'host'; S.me = 0; S.code = Array.from({ length: 5 }, () => ALPHA[Math.floor(Math.random() * ALPHA.length)]).join(''); S.screen = 'lobby'; S.status = 'Setting up...'; S.linked = false; render();
-    openPeer(PREFIX + S.code, (p) => {
-      S.status = 'Waiting for your friend...'; render();
+  function again(ms) { clearTimeout(again.h); again.h = setTimeout(() => { if (S.mode && S.mode !== 'local' && !S.linked) pair(); }, ms); }
+  // Both phones call pair(). Whoever gets there first holds the room and runs the game; the other one joins.
+  function pair() {
+    clearTimeout(again.h); S.mode = 'host'; S.me = 0; S.code = S.room; S.linked = false; S.status = 'Connecting...'; if (!S.game) S.screen = 'lobby'; render();
+    openPeer(PREFIX + S.room, (p) => {
+      S.status = 'Waiting for your friend to open the game...'; render();
       p.on('connection', (c) => {
-        if (S.conn && S.conn.open && S.conn !== c && S.linked) { c.on('open', () => { c.send({ t: 'full' }); setTimeout(() => c.close(), 300); }); return; }
-        S.conn = c;
+        const old = S.conn; S.conn = c; if (old && old !== c) { try { old.close(); } catch (e) { } }
         c.on('data', (m) => {
-          if (!m || typeof m !== 'object') return;
-          if (m.t === 'hello') { S.names = [S.name || 'Host', String(m.name || 'Friend').slice(0, 16)]; S.linked = true; if (S.game && S.game.phase !== 'over' && S.game.players[1].name === S.names[1]) { toast(S.names[1] + ' is back'); push(true); } else newGame(); }
+          if (!m || typeof m !== 'object' || S.conn !== c) return;
+          if (m.t === 'hello') { S.names = [S.name || 'Host', String(m.name || 'Friend').slice(0, 16)]; S.linked = true; if (S.game && S.game.phase !== 'over' && S.game.players[1].name === S.names[1]) { toast(S.names[1] + ' is back'); push(true); render(); } else newGame(); }
           else if (['ans', 'chal', 'res', 'next', 'rematch', 'typing'].includes(m.t)) { m.i = 1; act(m); }
         });
         c.on('close', () => { if (S.conn === c) { S.linked = false; toast('Friend disconnected. Game paused.'); render(); } });
       });
     });
   }
-  function join(code) {
-    S.mode = 'guest'; S.me = 1; S.code = code; S.screen = 'lobby'; S.status = 'Connecting...'; S.linked = false; render();
+  function join() {
+    clearTimeout(again.h); S.mode = 'guest'; S.me = 1; S.game = null; S.snap = null; S.screen = 'lobby'; S.status = 'Found your friend. Joining...'; S.linked = false; render();
     openPeer(null, (p) => link(p));
   }
   function link(p) {
-    const c = S.conn = p.connect(PREFIX + S.code, { reliable: true });
-    const to = setTimeout(() => { if (!S.linked) { S.status = 'Still trying to reach the game... ask your friend to keep their screen open.'; render(); } }, 7000);
-    c.on('open', () => { clearTimeout(to); S.linked = true; S.status = 'Connected. Starting...'; c.send({ t: 'hello', name: S.name || 'Friend' }); render(); });
-    c.on('data', (m) => { if (m && m.t === 'state') apply(m.s); else if (m && m.t === 'full') { S.status = 'That game already has two players.'; S.screen = 'lobby'; render(); } });
-    c.on('close', () => { S.linked = false; toast('Connection lost. Reconnecting...'); render(); setTimeout(() => { if (S.mode === 'guest' && !S.linked && S.peer && !S.peer.destroyed) link(S.peer); }, 2500); });
+    const c = S.conn = p.connect(PREFIX + S.room, { reliable: true });
+    c.on('open', () => { S.linked = true; S.status = 'Connected. Starting...'; c.send({ t: 'hello', name: S.name || 'Friend' }); render(); });
+    c.on('data', (m) => { if (m && m.t === 'state' && S.conn === c) apply(m.s); });
+    c.on('close', () => { if (S.conn !== c) return; S.linked = false; toast('Connection lost. Reconnecting...'); render(); setTimeout(() => { if (S.mode === 'guest' && !S.linked && S.peer === p && !p.destroyed) link(p); }, 2000); again(9000); });
   }
+  document.addEventListener('visibilitychange', () => {            // phone was locked or the app was in the background
+    if (document.hidden || !S.mode || S.mode === 'local') return;
+    if (S.mode === 'guest' && !S.linked) return pair();
+    if (S.peer && S.peer.destroyed) return pair();
+    if (S.peer && S.peer.disconnected) { try { S.peer.reconnect(); } catch (e) { } }
+  });
   function local() { S.mode = 'local'; S.names = [S.name || 'Player 1', S.name2 || 'Player 2']; S.linked = true; newGame(); }
-  function leave() { try { if (S.peer) S.peer.destroy(); } catch (e) { } S.peer = S.conn = S.game = S.snap = null; S.mode = null; S.linked = false; S.screen = 'home'; history.replaceState(null, '', location.pathname); render(); }
+  function leave() { clearTimeout(again.h); const p = S.peer; S.peer = S.conn = S.game = S.snap = null; S.mode = null; S.linked = false; S.screen = 'home'; try { if (p) p.destroy(); } catch (e) { } keepUrl(); render(); }
 
   // ---- rendering
   function render() {
@@ -97,23 +115,25 @@
   }
   function home() {
     $app.innerHTML = `<div class="scroll">
-      <h1>POP<span> OFF</span></h1>
-      <div class="sub">Take turns naming answers. No repeats. Rare answers score more. Balloon pops on you = lose a life.</div>
-      <label>Your name</label><input type="text" id="name" maxlength="16" placeholder="Name" value="${esc(S.name)}" autocomplete="off">
+      <h1>Pop Off</h1>
+      <div class="sub">Take turns naming answers. No repeats. The rarer the answer, the more it scores. If the balloon pops on your turn, you lose a life.</div>
+      <div class="panel"><label>Your name</label><input type="text" id="name" maxlength="16" placeholder="Name" value="${esc(S.name)}" autocomplete="off">
       <div class="stack" style="margin-top:16px">
-        <button class="primary" id="host">Create game</button>
-        <div class="row"><input type="text" id="code" maxlength="5" placeholder="CODE" value="${esc(S.joinCode)}" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;text-align:center;letter-spacing:.2em;font-weight:700"><button class="blue" id="join">Join</button></div>
+        <button class="primary" id="play">${S.room ? 'Play with friend' : 'Invite friend and play'}</button>
+        ${S.room ? '<button class="ghost" id="invite">Send our link again</button>' : ''}
         <button class="ghost" id="local">Same phone (pass and play)</button>
       </div>
-      <label>Speed</label><div class="seg" id="speed">${SPEEDS.map((s, i) => `<div data-i="${i}" class="${i === S.speed ? 'on' : ''}">${s.n} · ${s.base}s</div>`).join('')}</div>
+      <div class="sub small">${S.room ? 'You two share one private link. Open the game and you are connected. No codes.' : 'You send one private link, once. After that you both just open the game.'}</div>
+      </div><div class="panel">
+      <label>Speed</label><div class="seg" id="speed">${SPEEDS.map((s, i) => `<div data-i="${i}" class="${i === S.speed ? 'on' : ''}">${s.n}<small>${s.base} seconds</small></div>`).join('')}</div>
       <label>Lives</label><div class="seg" id="lives">${[2, 3, 4].map(n => `<div data-i="${n}" class="${n === S.lives ? 'on' : ''}">${n}</div>`).join('')}</div>
-      <label>Topics (game creator's choice counts) <span id="tall" style="color:var(--p1);float:right;text-transform:none">all / none</span></label>
+      <label>Topics (first one in sets them) <span id="tall" class="linkish">all / none</span></label>
       <div class="chips" id="topics">${allTopics.map(t => `<div class="chip ${S.topics.includes(t) ? 'on' : ''}" data-t="${esc(t)}">${esc(t)} <span class="dim">${PO.DATA.filter(p => p.t === t).length}</span></div>`).join('')}</div>
-      <div class="sub small" style="margin-top:18px">${PO.DATA.length} prompts. Typos are forgiven. If a right answer is not on the list, ask your friend to count it.</div>
-    </div>`;
+      <div class="sub small">${PO.DATA.length} prompts. Typos are forgiven. If a right answer is missing from a list, your friend can count it.</div>
+    </div></div>`;
     const nm = document.getElementById('name'); nm.oninput = () => { S.name = nm.value.trim(); store.set('name', S.name); };
-    document.getElementById('host').onclick = () => { if (need()) host(); };
-    document.getElementById('join').onclick = () => { const c = document.getElementById('code').value.trim().toUpperCase(); if (c.length !== 5) return toast('Enter the 5-letter code'); if (need()) join(c); };
+    document.getElementById('play').onclick = () => { if (!need()) return; if (!S.room) { makeRoom(); share(); } pair(); };
+    const inv = document.getElementById('invite'); if (inv) inv.onclick = share;
     document.getElementById('local').onclick = () => { if (!S.topics.length) return toast('Pick at least one topic'); local(); };
     document.getElementById('speed').onclick = (e) => { const i = e.target.dataset.i; if (i !== undefined) { S.speed = +i; store.set('speed', S.speed); home(); } };
     document.getElementById('lives').onclick = (e) => { const i = e.target.dataset.i; if (i !== undefined) { S.lives = +i; store.set('lives', S.lives); home(); } };
@@ -122,34 +142,34 @@
     function need() { if (!S.name) { toast('Type your name first'); nm.focus(); return false; } if (!S.topics.length) { toast('Pick at least one topic'); return false; } return true; }
   }
   function lobby() {
-    const url = location.origin + location.pathname + '?room=' + S.code;
-    $app.innerHTML = `<div class="scroll center"><h1 style="font-size:38px">POP<span> OFF</span></h1>
-      ${S.mode === 'host' ? `<div class="sub">Send this code to your friend</div><div class="code">${S.code}</div><div class="stack" style="margin:14px 0"><button class="primary" id="share">Share invite link</button></div>` : `<div class="sub">Joining game</div><div class="code">${esc(S.code)}</div>`}
-      <div class="sub">${esc(S.status)}</div><div class="stack"><button class="ghost" id="back">Back</button></div></div>`;
-    document.getElementById('back').onclick = leave;
-    const sh = document.getElementById('share'); if (sh) sh.onclick = async () => { try { if (navigator.share) await navigator.share({ title: 'Pop Off', text: 'Join my Pop Off game. Code ' + S.code, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch (e) { } };
+    $app.innerHTML = `<div class="scroll center"><h1 class="sm">Pop Off</h1>
+      <div class="stage"><canvas id="bal" width="36" height="40"></canvas></div>
+      <div class="wait">${esc(S.status)}</div>
+      <div class="sub">The game starts by itself when you are both here.</div>
+      <div class="stack"><button class="primary" id="share">Send link to friend</button><button class="ghost" id="back">Settings</button></div></div>`;
+    document.getElementById('back').onclick = leave; document.getElementById('share').onclick = share;
   }
-  const hearts = (n) => n > 0 ? '❤️'.repeat(n) : '💀';
+  const hearts = (n) => `<span class="hearts">${n > 0 ? PO.heart(1).repeat(n) : '<span class="out">out</span>'}</span>`;
   function game() {
     const s = S.snap, local = S.mode === 'local', myTurn = local ? s.phase === 'turn' : (s.phase === 'turn' && s.turn === S.me), other = 1 - S.me;
-    const pl = (i) => { const p = s.players[i], into = (p.score % s.lifeEvery) / s.lifeEvery; return `<div class="pl p${i} ${s.turn === i && s.phase === 'turn' ? 'turn' : ''}"><div class="nm">${esc(p.name)}${!local && i === S.me ? ' (you)' : ''}</div><div class="hearts">${hearts(p.lives)}</div><div class="sc">${p.score} pts</div><div class="bar"><i style="width:${Math.round(into * 100)}%"></i></div></div>`; };
+    const pl = (i) => { const p = s.players[i], into = (p.score % s.lifeEvery) / s.lifeEvery; return `<div class="pl p${i} ${s.turn === i && s.phase === 'turn' ? 'turn' : ''}"><div class="nm">${esc(p.name)}${!local && i === S.me ? '<i>you</i>' : ''}</div>${hearts(p.lives)}<div class="sc">${p.score} pts</div><div class="bar"><i style="width:${Math.round(into * 100)}%"></i></div></div>`; };
     const fb = s.feedback; let fbHtml = '';
     if (fb && (local || fb.to === S.me || fb.kind === 'ok')) {
       const who = esc(s.players[fb.to].name);
-      if (fb.kind === 'ok') fbHtml = `<div class="fb ok">${local || fb.to !== S.me ? who + ': ' : ''}${esc(fb.text)} +${fb.pts}${fb.life ? ' · extra life!' : ''}</div>`;
-      else if (fb.kind === 'used') fbHtml = `<div class="fb bad">"${esc(fb.text)}" was already said</div>`;
-      else if (fb.kind === 'denied') fbHtml = `<div class="fb bad">"${esc(fb.text)}" was not accepted</div>`;
-      else if (fb.kind === 'bad' && s.phase === 'turn' && (local || s.turn === S.me)) fbHtml = `<div class="fb bad">"${esc(fb.text)}" is not on the list<span class="lnk" id="chal">should count?</span></div>`;
+      if (fb.kind === 'ok') fbHtml = `<div class="fb good"><span class="m">${local || fb.to !== S.me ? who + ': ' : ''}${esc(fb.text)} +${fb.pts}${fb.life ? ', extra life' : ''}</span></div>`;
+      else if (fb.kind === 'used') fbHtml = `<div class="fb"><span class="m">"${esc(fb.text)}" was already said</span></div>`;
+      else if (fb.kind === 'denied') fbHtml = `<div class="fb"><span class="m">"${esc(fb.text)}" was not counted</span></div>`;
+      else if (fb.kind === 'bad' && s.phase === 'turn' && (local || s.turn === S.me)) fbHtml = `<div class="fb"><span class="m">"${esc(fb.text)}" is not on the list<span class="lnk" id="chal">Should count?</span></span></div>`;
     }
     const tp = s.typing && s.typing[s.turn];
     $app.innerHTML = `
       <div class="players">${pl(0)}${pl(1)}</div>
-      <div class="prompt"><div class="tp">${esc(s.topic)} · round ${s.round} · ${s.used.length} of ${s.total} said</div><div class="q">${esc(s.q)}</div></div>
-      <div class="stage"><div class="secs" id="secs"></div><div class="balloon ${s.turn === 1 ? 'blue' : ''}" id="bal"></div><div class="who">${s.phase === 'turn' ? `<b>${esc(s.players[s.turn].name)}</b>${myTurn && !local ? 'your turn' : 'to answer'}` : ''}</div></div>
+      <div class="prompt"><div class="tp"><span>${esc(s.topic)}</span><span>Round ${s.round}</span><span>${s.used.length} of ${s.total} said</span></div><div class="q">${esc(s.q)}</div></div>
+      <div class="stage"><div class="secs" id="secs"></div><canvas id="bal" width="36" height="40"></canvas><div class="who">${s.phase === 'turn' ? `<b>${esc(s.players[s.turn].name)}</b>${myTurn && !local ? 'your turn' : 'to answer'}` : ''}</div></div>
       <div class="scroll"><div class="used">${s.used.slice().reverse().map(u => `<div class="u b${u.by}">${esc(u.name)}<small>+${u.pts}</small></div>`).join('')}</div></div>
       ${fbHtml || '<div class="fb"></div>'}
       <div class="entry">${myTurn ? `<input type="text" id="ans" placeholder="Type an answer" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" value="${esc(S.draft)}"><button class="primary" id="go">Go</button>` : `<div class="typing">${s.phase === 'turn' ? esc(s.players[s.turn].name) + (tp ? ' is typing: ' + esc(tp) : ' is thinking...') : ''}</div>`}</div>
-      ${!S.linked && S.mode !== 'local' ? `<div class="overlay"><div class="sheet center"><h2>Paused</h2><div class="sub">${S.mode === 'host' ? 'Your friend dropped out. Waiting for them to come back. Code ' + S.code : 'Reconnecting to the game...'}</div><button class="ghost" id="quit">Leave game</button></div></div>` : ''}
+      ${!S.linked && S.mode !== 'local' ? `<div class="overlay"><div class="sheet center"><h2>Paused</h2><div class="sub">${S.mode === 'host' ? 'Your friend dropped out. Waiting for them to come back.' : 'Reconnecting to the game...'}</div><button class="ghost" id="quit">Leave game</button></div></div>` : ''}
       ${overlay(s)}`;
     const q = document.getElementById('quit'); if (q) q.onclick = leave;
     const inp = document.getElementById('ans');
@@ -174,13 +194,13 @@
     }
     if (s.phase === 'roundEnd' && s.reveal) {
       const r = s.reveal, miss = r.missed.map(m => `<span>${esc(m.name)}<small>+${m.pts}</small></span>`).join('');
-      return `<div class="overlay"><div class="sheet"><div class="big">${r.loser >= 0 ? '💥' : '🏁'}</div><h2 class="center">${r.loser >= 0 ? esc(s.players[r.loser].name) + ' popped' : 'List finished!'}</h2>
-        <div class="sub center">${r.loser >= 0 ? `Lives left: ${hearts(s.players[r.loser].lives)}` : 'Every answer was said. No one loses a life.'}</div>
+      return `<div class="overlay"><div class="sheet">${r.loser >= 0 ? `<canvas class="burst" id="burst" data-w="${r.loser}" width="45" height="30"></canvas>` : ''}<h2 class="center">${r.loser >= 0 ? 'Popped on ' + esc(s.players[r.loser].name) : 'List finished'}</h2>
+        <div class="sub center">${r.loser >= 0 ? `<span style="display:inline-flex;gap:8px;align-items:center">Lives left ${hearts(s.players[r.loser].lives)}</span>` : 'Every answer was said. No one loses a life.'}</div>
         ${miss ? `<div class="dim small">Still open (${r.left} of ${r.total}):</div><div class="missed">${miss}</div>` : ''}<div class="stack"><button class="primary" id="next">Next round</button></div></div></div>`;
     }
     if (s.phase === 'over') {
       const w = s.winner, [a, b] = s.players, row = (l, x, y) => `<tr><td>${l}</td><td class="c0">${esc(x)}</td><td class="c1">${esc(y)}</td></tr>`;
-      return `<div class="overlay"><div class="sheet"><div class="big">🏆</div><h2 class="center">${esc(s.players[w].name)} wins</h2>
+      return `<div class="overlay"><div class="sheet"><h2 class="center" style="color:var(--${w ? 'p1' : 'p0'})">${esc(s.players[w].name)} wins</h2>
         <table>${row('', a.name, b.name)}${row('Points', a.score, b.score)}${row('Answers', a.answers, b.answers)}${row('Lives left', Math.max(0, a.lives), Math.max(0, b.lives))}${row('Best answer', a.best ? a.best.name + ' +' + a.best.pts : '-', b.best ? b.best.name + ' +' + b.best.pts : '-')}${row('Rounds', s.round, '')}</table>
         ${s.reveal && s.reveal.missed.length ? `<div class="dim small">Last prompt, still open:</div><div class="missed">${s.reveal.missed.map(m => `<span>${esc(m.name)}</span>`).join('')}</div>` : ''}
         <div class="row"><button class="primary" id="again">Rematch</button><button class="ghost" id="home">Home</button></div></div></div>`;
@@ -188,14 +208,18 @@
     return '';
   }
   function paintClock() {
-    const s = S.snap; if (!s || S.screen !== 'game') return; const el = document.getElementById('secs'), bal = document.getElementById('bal'); if (!el || !bal) return;
+    const bal = document.getElementById('bal'); if (!bal) return;
+    const bu = document.getElementById('burst'); if (bu && !bu.dataset.done) { bu.dataset.done = 1; PO.burst(bu, +bu.dataset.w); }
+    const s = S.snap; if (S.screen !== 'game' || !s) return PO.balloon(bal, .45, 0, false);
+    const el = document.getElementById('secs'); if (!el) return;
     let left = s.timeLeft; if (s.phase === 'turn' && S.mode === 'guest' && S.linked) left = Math.max(0, s.timeLeft - (performance.now() - S.snapAt) / 1000);
-    if (s.phase !== 'turn') { el.textContent = s.phase === 'challenge' ? '⏸' : ''; bal.style.transform = 'scale(' + (s.phase === 'challenge' ? 1 : .2) + ')'; bal.classList.remove('shake'); return; }
+    if (s.phase !== 'turn') { el.textContent = ''; PO.balloon(bal, s.phase === 'challenge' ? 1 - Math.max(0, left) / s.turnTime : 0, s.turn, false); return; }
     const frac = 1 - Math.max(0, left) / s.turnTime, sec = Math.ceil(Math.max(0, left));
-    el.textContent = sec; el.style.color = left < 3 ? 'var(--bad)' : 'var(--ink)'; bal.style.transform = `scale(${(.55 + frac * .85).toFixed(3)})`; bal.classList.toggle('shake', left < 3);
+    el.textContent = sec; el.classList.toggle('low', left < 3); PO.balloon(bal, frac, s.turn, left < 3);
     if (sec !== lastSec) { if (sec <= 3 && sec > 0) sfx.tick(); lastSec = sec; }
   }
+  (function anim() { paintClock(); requestAnimationFrame(anim); })();
 
   window.addEventListener('beforeunload', (e) => { if (S.screen === 'game' && S.snap && S.snap.phase !== 'over') { e.preventDefault(); e.returnValue = ''; } });
-  PO.debug = S; render();
+  PO.debug = S; if (S.room && S.name) pair(); else render();
 })();
