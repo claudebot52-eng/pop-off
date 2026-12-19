@@ -45,6 +45,15 @@
     for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283, far = i % 2 ? 11 : 15; for (let d = 4; d < far; d++) { c.fillStyle = d > far - 3 ? '#fff3d6' : i % 3 ? k.a : '#fdb863'; c.fillRect(Math.round(cx + Math.cos(a) * d), Math.round(cy + Math.sin(a) * d * .8), 1, 1); } }
     c.fillStyle = k.b; [[-2, 1], [3, -2], [1, 3], [-4, -3]].forEach(([x, y]) => c.fillRect(cx + x, cy + y, 2, 1));
   };
+  // Player characters: falcon, camel, desert fox, oryx. # outline, a body (player colour), b light, e eye, y beak.
+  const AV = [
+    ['....####....', '...#aaaa#...', '..#aeaaea#..', '..#aayyaa#..', '.#aabbbbaa#.', '#aabbbbbbaa#', '#aabbbbbbaa#', '#aabbbbbbaa#', '.#aabbbbaa#.', '..#aaaaaa#..', '...#y##y#...', '...yy..yy...'],
+    ['.##......##.', '#aa#....#aa#', '#aa######aa#', '.#aaaaaaaa#.', '.#aeaaaaea#.', '.#aaaaaaaa#.', '.#aabbbbaa#.', '.#abbbbbba#.', '.#ab#bb#ba#.', '.#abbbbbba#.', '..#abbbba#..', '...######...'],
+    ['#..........#', '##........##', '#a#......#a#', '#aa######aa#', '#aaaaaaaaaa#', '#aeaaaaaaea#', '#aaaaaaaaaa#', '.#bbaaaabb#.', '.#bbb##bbb#.', '..#bbbbbb#..', '...#bbbb#...', '....####....'],
+    ['.#........#.', '.#........#.', '.#........#.', '..#......#..', '.##a####a##.', '#aaaaaaaaaa#', '.#beaaaaeb#.', '.#bbaaaabb#.', '..#aabbaa#..', '..#ab##ba#..', '...#bbbb#...', '....####....'],
+  ];
+  PO.avatar = (kind, who) => { const k = COL[who ? 1 : 0], col = { '#': '#1c0c30', a: k.a, b: k.c, e: '#1c0c30', y: '#fdb863' };
+    return `<svg class="avsvg" viewBox="0 0 12 12" shape-rendering="crispEdges">${AV[kind % AV.length].map((r, y) => [...r].map((ch, x) => ch === '.' ? '' : `<rect x="${x}" y="${y}" width="1" height="1" fill="${col[ch]}"/>`).join('')).join('')}</svg>`; };
   const HEART = ['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...'];
   PO.heart = (on) => `<svg class="hrt" viewBox="0 0 7 6" shape-rendering="crispEdges">${HEART.map((r, y) => [...r].map((ch, x) => ch === '#' ? `<rect x="${x}" y="${y}" width="1" height="1" fill="${on ? (x < 3 && y === 1 && x > 0 ? '#ffc2d6' : '#ff5d8f') : '#4a2a66'}"/>` : '').join('')).join('')}</svg>`;
 })();
