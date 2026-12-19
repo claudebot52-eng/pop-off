@@ -57,80 +57,158 @@
     return best && !tie ? best : null;
   };
 
-  // ---- the game. Two players, host-authoritative.
+  // ---- the game. Two to four players. One device (the host) owns it; the rest get copies.
+  // Optional rules (all off unless asked for): steal, power (power-ups), streak, sudden (sudden death), pick (loser picks topic), pics (picture rounds).
+  const DEF = { lives: 2, lifeEvery: 600, maxLives: 5, baseTime: 15, minTime: 6, step: .5, steal: false, power: false, streak: false, sudden: false, pick: false,
+    picEvery: 4, stealTime: 3, pickTime: 10, freezeTime: 6, peekTime: 5, streakNeed: 3, streakBonus: 100, rareFrom: 75 };
+  const KEEP = ['gid', 'round', 'turn', 'phase', 'used', 'count', 'feedback', 'pending', 'reveal', 'winner', 'typing', 'v', 'frozen', 'peek', 'steal', 'pick', 'target', 'sudden', 'timeLeft', 'turnTime'];
   class Game {
-    constructor(names, prompts, opts) {
-      this.o = Object.assign({ lives: 2, lifeEvery: 600, maxLives: 5, baseTime: 15, minTime: 6, step: .5, rng: Math.random }, opts || {});
-      this.players = names.map(n => ({ name: n, lives: this.o.lives, score: 0, nextLife: this.o.lifeEvery, answers: 0, best: null }));
-      this.pool = prompts.slice(); this.queue = []; this.round = 0; this.turn = 0; this.phase = 'idle'; this.used = []; this.log = [];
-      this.feedback = null; this.pending = null; this.reveal = null; this.winner = null; this.typing = ['', '']; this.v = 0;
+    constructor(players, prompts, opts) {
+      const o = Object.assign({}, DEF, opts || {}); this.rng = o.rng || Math.random; this.pics = o.pics || []; delete o.rng; delete o.pics; this.o = o;
+      this.players = players.map((p, i) => this._player(typeof p === 'string' ? { name: p, id: 'p' + i } : p));
+      this.pool = prompts.slice(); this.queue = []; this.played = []; this.round = 0; this.turn = 0; this.phase = 'idle'; this.used = []; this.count = 0;
+      this.feedback = null; this.pending = null; this.reveal = null; this.winner = null; this.typing = this.players.map(() => ''); this.v = 0;
+      this.frozen = 0; this.peek = null; this.steal = null; this.pick = null; this.target = null; this.sudden = false; this.gid = Math.floor(this.rng() * 1e9).toString(36);
     }
+    _player(p) { return { name: p.name, id: p.id, av: p.av || 0, taunt: p.taunt || '', lives: this.o.lives, score: 0, nextLife: this.o.lifeEvery, answers: 0, best: null, streak: 0, pw: { freeze: 1, skip: 1, peek: 1 } }; }
+    _ref(p) { const i = PO.DATA.indexOf(p); return i >= 0 ? i : 'x' + this.pool.indexOf(p); }
+    _sh(a) { const r = this.rng; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
     _next() {
-      if (!this.queue.length) {                    // reshuffle, spreading topics out
-        const byT = {}; for (const p of this.pool) (byT[p.t] = byT[p.t] || []).push(p);
-        const r = this.o.rng, sh = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-        const lists = sh(Object.values(byT).map(l => sh(l.slice()))); let more = true;
+      if (!this.queue.length) {                    // reshuffle what has not been played yet, spreading topics out
+        let fresh = this.pool.filter(p => !this.played.includes(this._ref(p))); if (!fresh.length) { this.played = []; fresh = this.pool.slice(); }
+        const byT = {}; for (const p of fresh) (byT[p.t] = byT[p.t] || []).push(p);
+        const lists = this._sh(Object.values(byT).map(l => this._sh(l.slice()))); let more = true;
         while (more) { more = false; for (const l of lists) if (l.length) { this.queue.push(l.pop()); more = true; } }
       }
-      return this.queue.shift();
+      const p = this.queue.shift(); this.played.push(this._ref(p)); return p;
     }
+    alive() { return this.players.filter(p => p.lives > 0); }
+    _after(i) { const n = this.players.length; for (let k = 1; k <= n; k++) { const j = (i + k) % n; if (this.players[j].lives > 0) return j; } return i; }
+    _left() { return PO.compile(this.prompt).filter(e => !this.used.some(u => u.name === e.name)); }
     start(first) { this.turn = first || 0; this._newRound(); }
-    _newRound() {
-      this.round++; this.prompt = this._next(); PO.compile(this.prompt); this.used = []; this.count = 0; this.reveal = null; this.pending = null; this.feedback = null;
-      this.phase = 'turn'; this._clock(); this.v++;
+    _newRound(prompt) {
+      this.round++; this.prompt = prompt || (this.pics.length && this.round % this.o.picEvery === 0 ? this.pics[Math.floor(this.rng() * this.pics.length)] : this._next());
+      PO.compile(this.prompt); this.used = []; this.count = 0; this.reveal = null; this.pending = null; this.feedback = null; this.steal = null; this.pick = null;
+      if (this.players[this.turn].lives <= 0) this.turn = this._after(this.turn);
+      this.phase = 'turn'; this._turnStart();
     }
-    _clock() { this.turnTime = Math.max(this.o.minTime, this.o.baseTime - this.o.step * this.count); this.timeLeft = this.turnTime; }
+    // A picture round shows one thing at a time; only that answer counts.
+    _turnStart() {
+      this.frozen = 0; this.peek = null; this.target = null;
+      if (this.prompt.pic) { const l = this._left(); if (l.length) { const e = l[Math.floor(this.rng() * l.length)]; this.target = { name: e.name, code: this.prompt.code[e.name] }; } }
+      this._clock(); this.v++;
+    }
+    _clock() {
+      let t = Math.max(this.o.minTime, this.o.baseTime - this.o.step * this.count); const al = this.alive();
+      this.sudden = !!this.o.sudden && al.length > 1 && al.every(p => p.lives === 1); if (this.sudden) t = Math.max(3, t / 2);   // everyone on their last life: half the time
+      this.turnTime = t; this.timeLeft = t;
+    }
     tick(dt) {
+      if (this.phase === 'pick') { this.pick.left -= dt; if (this.pick.left <= 0) this.choose(this.pick.by, this.pick.options[Math.floor(this.rng() * this.pick.options.length)]); return; }
+      if (this.phase === 'steal') { this.timeLeft -= dt; if (this.timeLeft <= 0) this._pop(this.steal.from); return; }
       if (this.phase !== 'turn') return;
-      this.timeLeft -= dt; if (this.timeLeft <= 0) this._pop();
+      if (this.peek) { this.peek.left -= dt; if (this.peek.left <= 0) { this.peek = null; this.v++; } }
+      if (this.frozen > 0) { this.frozen -= dt; if (this.frozen <= 0) { this.frozen = 0; this.v++; } return; }
+      this.timeLeft -= dt; if (this.timeLeft <= 0) this._timeout();
     }
-    _pop() {
-      const p = this.players[this.turn]; p.lives--; this.timeLeft = 0;
-      const left = PO.compile(this.prompt).filter(e => !this.used.some(u => u.name === e.name));
-      this.reveal = { loser: this.turn, missed: left.slice(0, 4).concat(left.slice(-4)).filter((e, i, a) => a.indexOf(e) === i).map(e => ({ name: e.name, pts: e.pts, deep: !!e.deep })), left: left.length, total: PO.compile(this.prompt).length };
-      if (p.lives <= 0) { this.phase = 'over'; this.winner = 1 - this.turn; } else this.phase = 'roundEnd';
-      this.v++;
+    // Clock ran out. With steal on, the next player gets a few seconds to say one for double points. The life is lost either way.
+    _timeout() {
+      this.timeLeft = 0;
+      if (this.o.steal && this.alive().length > 1 && this._left().length) { this.steal = { from: this.turn, by: this._after(this.turn) }; this.phase = 'steal'; this.timeLeft = this.turnTime = this.o.stealTime; this.frozen = 0; this.peek = null; this.v++; }
+      else this._pop(this.turn);
     }
-    _score(i, entryName, pts, deep) {
-      const p = this.players[i]; p.score += pts; p.answers++; if (!p.best || pts > p.best.pts) p.best = { name: entryName, pts };
+    _pop(i) {
+      const p = this.players[i]; p.lives--; p.streak = 0; this.timeLeft = 0; this.steal = null; this.turn = i; this.frozen = 0; this.peek = null;
+      const left = this._left();
+      this.reveal = { loser: i, missed: left.slice(0, 4).concat(left.slice(-4)).filter((e, k, a) => a.indexOf(e) === k).map(e => ({ name: e.name, pts: e.pts, deep: !!e.deep })), left: left.length, total: PO.compile(this.prompt).length };
+      this._endCheck() || (this.phase = 'roundEnd'); this.v++;
+    }
+    _endCheck() { const al = this.alive(); if (al.length > 1) return false; this.phase = 'over'; this.winner = al.length ? this.players.indexOf(al[0]) : -1; return true; }
+    _award(i, name, base, mult, extra) {
+      const p = this.players[i], pts = base * mult; let bonus = 0; p.score += pts; p.answers++; if (!p.best || pts > p.best.pts) p.best = { name, pts };
+      if (this.o.streak) { if (base >= this.o.rareFrom) { p.streak++; if (p.streak >= this.o.streakNeed) { bonus = this.o.streakBonus; p.score += bonus; p.streak = 0; } } else p.streak = 0; }
       let gained = false; while (p.score >= p.nextLife) { p.nextLife += this.o.lifeEvery; if (p.lives < this.o.maxLives) { p.lives++; gained = true; } }
-      this.used.push({ name: entryName, by: i, pts, deep: !!deep }); this.count++;
-      this.feedback = { to: i, kind: 'ok', text: entryName, pts, life: gained, deep: !!deep };
-      const list = PO.compile(this.prompt);
-      if (this.used.filter(u => !u.custom).length >= list.length) { this.reveal = { loser: -1, missed: [], left: 0, total: list.length }; this.phase = 'roundEnd'; this.v++; return; }
-      this.turn = 1 - this.turn; this._clock(); this.v++;
+      this.used.push(Object.assign({ name, by: i, pts }, extra)); this.count++;
+      this.feedback = Object.assign({ to: i, kind: 'ok', text: name, pts, life: gained, bonus, streak: p.streak }, extra);
+    }
+    _pass() { this.turn = this._after(this.turn); this._turnStart(); }
+    _find(text) {                                   // -> entry, 'used' or null
+      const e = PO.match(this.prompt, text);
+      if (this.prompt.pic) return e && this.target && e.name === this.target.name ? e : null;
+      if (!e) return this.used.some(u => u.custom && PO.norm(u.name) === PO.norm(text)) ? 'used' : null;
+      return this.used.some(u => u.name === e.name) ? 'used' : e;
     }
     answer(i, text) {
-      if (this.phase !== 'turn' || i !== this.turn) return 'no';
-      const e = PO.match(this.prompt, text);
-      if (!e) {
-        const k = PO.norm(text); if (this.used.some(u => u.custom && PO.norm(u.name) === k)) { this.feedback = { to: i, kind: 'used', text }; this.v++; return 'used'; }
-        this.feedback = { to: i, kind: 'bad', text: String(text).slice(0, 60) }; this.v++; return 'bad';
-      }
-      if (this.used.some(u => u.name === e.name)) { this.feedback = { to: i, kind: 'used', text: e.name }; this.v++; return 'used'; }
-      this._score(i, e.name, e.pts, e.deep); return 'ok';
+      const stealing = this.phase === 'steal';
+      if (stealing ? i !== this.steal.by : (this.phase !== 'turn' || i !== this.turn)) return 'no';
+      const e = this._find(text);
+      if (!e || e === 'used') { const m = PO.match(this.prompt, text); this.feedback = { to: i, kind: e ? 'used' : 'bad', text: e && m ? m.name : String(text).slice(0, 60) }; this.v++; return e ? 'used' : 'bad'; }
+      if (stealing) { this._award(i, e.name, e.pts, 2, { deep: !!e.deep, steal: true }); this._pop(this.steal.from); return 'ok'; }
+      this._award(i, e.name, e.pts, 1, { deep: !!e.deep });
+      if (!this._left().length) { this.reveal = { loser: -1, missed: [], left: 0, total: PO.compile(this.prompt).length }; this.phase = 'roundEnd'; this.v++; return 'ok'; }
+      this._pass(); return 'ok';
     }
-    // "that should count": the other player decides. Clock stops meanwhile.
+    // "that should count": any other player decides. Clock stops meanwhile. Not in picture rounds.
     challenge(i, text) {
-      if (this.phase !== 'turn' || i !== this.turn || !PO.norm(text)) return false;
+      if (this.phase !== 'turn' || i !== this.turn || this.prompt.pic || !PO.norm(text)) return false;
       this.pending = { by: i, text: String(text).slice(0, 60) }; this.phase = 'challenge'; this.v++; return true;
     }
     resolve(i, ok) {
-      if (this.phase !== 'challenge' || i === this.pending.by) return false;
+      if (this.phase !== 'challenge' || i === this.pending.by || !this.players[i] || this.players[i].lives <= 0) return false;
       const pd = this.pending; this.pending = null; this.phase = 'turn';
-      if (ok) this._custom(pd); else { this.feedback = { to: pd.by, kind: 'denied', text: pd.text }; this.timeLeft = Math.max(this.timeLeft, 4); this.v++; }
+      if (ok) { this._award(pd.by, pd.text, 50, 1, { custom: true }); this._pass(); }
+      else { this.feedback = { to: pd.by, kind: 'denied', text: pd.text }; this.timeLeft = Math.max(this.timeLeft, 4); this.v++; }
       return true;
     }
-    _custom(pd) {
-      const p = this.players[pd.by]; p.score += 50; p.answers++; let gained = false;
-      while (p.score >= p.nextLife) { p.nextLife += this.o.lifeEvery; if (p.lives < this.o.maxLives) { p.lives++; gained = true; } }
-      this.used.push({ name: pd.text, by: pd.by, pts: 50, custom: true }); this.count++;
-      this.feedback = { to: pd.by, kind: 'ok', text: pd.text, pts: 50, life: gained }; this.turn = 1 - this.turn; this._clock(); this.v++;
+    // Power-ups, one of each per game, on your own turn: freeze (your clock stops), skip (new prompt), peek (see what was said).
+    power(i, kind) {
+      const p = this.players[i]; if (!this.o.power || this.phase !== 'turn' || i !== this.turn || !p.pw[kind]) return false;
+      p.pw[kind]--;
+      if (kind === 'freeze') this.frozen = this.o.freezeTime;
+      else if (kind === 'peek') this.peek = { by: i, left: this.o.peekTime };
+      else if (kind === 'skip') { this.prompt = this._next(); PO.compile(this.prompt); this.used = []; this.count = 0; this._turnStart(); }
+      this.feedback = { to: i, kind: 'power', text: kind }; this.v++; return true;
     }
-    nextRound() { if (this.phase !== 'roundEnd') return; if (this.reveal && this.reveal.loser >= 0) this.turn = this.reveal.loser; this._newRound(); }
+    nextRound() {
+      if (this.phase !== 'roundEnd') return; const loser = this.reveal ? this.reveal.loser : -1;
+      if (loser >= 0) this.turn = this.players[loser].lives > 0 ? loser : this._after(loser);
+      const topics = [...new Set(this.pool.map(p => p.t))], picNext = this.pics.length && (this.round + 1) % this.o.picEvery === 0;
+      if (this.o.pick && loser >= 0 && this.players[loser].lives > 0 && topics.length > 2 && !picNext) {
+        this.pick = { by: loser, options: this._sh(topics).slice(0, 3), left: this.o.pickTime }; this.phase = 'pick'; this.v++; return;
+      }
+      this._newRound();
+    }
+    choose(i, topic) {                              // the player who popped picks the next topic
+      if (this.phase !== 'pick' || i !== this.pick.by || !this.pick.options.includes(topic)) return false;
+      let k = this.queue.findIndex(p => p.t === topic), p;
+      if (k >= 0) { p = this.queue.splice(k, 1)[0]; this.played.push(this._ref(p)); }
+      else { const all = this.pool.filter(x => x.t === topic), fresh = all.filter(x => !this.played.includes(this._ref(x))), from = fresh.length ? fresh : all; p = from[Math.floor(this.rng() * from.length)]; this.played.push(this._ref(p)); }
+      this._newRound(p); return true;
+    }
+    pass(i) { if (this.phase !== 'turn' || this.turn !== i || this.alive().length < 3) return false; this._pass(); return true; }   // skip someone who is away, no penalty
+    join(pl) { if (this.players.length >= 4 || this.players.some(p => p.id === pl.id)) return false; this.players.push(this._player(pl)); this.typing.push(''); this.v++; return true; }
+    drop(i) {                                       // a player left for good
+      const p = this.players[i]; if (!p || p.lives <= 0 || this.phase === 'over') return; p.lives = 0; const ph = this.phase;
+      if (this._endCheck()) { this.pending = this.steal = this.pick = null; this.v++; return; }
+      if (ph === 'turn' && this.turn === i) this._pass();
+      else if (ph === 'challenge' && this.pending.by === i) { this.pending = null; this.phase = 'turn'; this._pass(); }
+      else if (ph === 'steal' && this.steal.from === i) { this.steal = null; this.reveal = { loser: -1, missed: [], left: 0, total: 0 }; this.phase = 'roundEnd'; }
+      else if (ph === 'steal' && this.steal.by === i) this._pop(this.steal.from);
+      else if (ph === 'pick' && this.pick.by === i) { this.turn = this._after(i); this._newRound(); }
+      this.v++;
+    }
     snapshot() {
-      return { v: this.v, phase: this.phase, round: this.round, turn: this.turn, timeLeft: this.timeLeft, turnTime: this.turnTime, topic: this.prompt && this.prompt.t, q: this.prompt && this.prompt.q,
-        total: this.prompt ? PO.compile(this.prompt).length : 0, players: this.players, used: this.used, feedback: this.feedback, pending: this.pending, reveal: this.reveal, winner: this.winner, typing: this.typing, lifeEvery: this.o.lifeEvery };
+      const s = { o: this.o, players: this.players, topic: this.prompt && this.prompt.t, q: this.prompt && this.prompt.q, pic: this.prompt && this.prompt.pic || null,
+        pr: this.prompt ? (this.prompt.pic ? 'pic' + this.pics.indexOf(this.prompt) : this._ref(this.prompt)) : null, total: this.prompt ? PO.compile(this.prompt).length : 0, lifeEvery: this.o.lifeEvery };
+      for (const k of KEEP) s[k] = this[k]; return s;
+    }
+    save() { return Object.assign(this.snapshot(), { played: this.played }); }
+    // Rebuild a game from a snapshot or a save (after a reload, or when another device takes over as host).
+    static load(s, prompts, pics) {
+      s = JSON.parse(JSON.stringify(s)); const g = new Game([], prompts, Object.assign({}, s.o, { pics: pics || [] }));
+      for (const k of KEEP) g[k] = s[k]; g.players = s.players; g.played = s.played || [];
+      g.prompt = typeof s.pr === 'string' && s.pr.startsWith('pic') ? g.pics[+s.pr.slice(3)] : typeof s.pr === 'number' && PO.DATA[s.pr] && PO.DATA[s.pr].q === s.q ? PO.DATA[s.pr] : g.pool.concat(PO.DATA).find(p => p.q === s.q && p.t === s.topic);
+      if (!g.prompt || !g.players.length) return null; PO.compile(g.prompt); return g;
     }
   }
   PO.Game = Game;
