@@ -9,20 +9,30 @@
     const out = base.replace(/\b(the|a|an)\b/g, ' ').replace(/\s+/g, ' ').trim();
     return out || base.replace(/\s+/g, ' ').trim();
   };
-  PO.lev = function (a, b) {
-    if (a === b) return 0; const m = a.length, n = b.length; if (Math.abs(m - n) > 2) return 3;
-    let prev = Array.from({ length: n + 1 }, (_, i) => i);
-    for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  PO.DEEP = 150;
+  PO.lev = function (a, b) {                     // edit distance; two swapped neighbours count as one slip
+    if (a === b) return 0; const m = a.length, n = b.length; if (Math.abs(m - n) > 3) return 9;
+    let pp = null, prev = Array.from({ length: n + 1 }, (_, i) => i);
+    for (let i = 1; i <= m; i++) {
+      const cur = [i];
+      for (let j = 1; j <= n; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (pp && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], pp[j - 2] + 1);
+      }
+      pp = prev; prev = cur;
+    }
     return prev[n];
   };
 
   // A prompt is { t: topic, q: question, p: 1 if answers are people (surname alone accepted), a: ['Name|alias|alias', ...] common first, rare last }
   PO.compile = function (pr) {
     if (pr._c) return pr._c;
-    const seenKey = new Set(), raws = pr.a.filter(raw => { const k = PO.norm(raw.split('|')[0]); if (seenKey.has(k)) return false; seenKey.add(k); return true; });
-    const n = raws.length, list = raws.map((raw, i) => {
-      const parts = raw.split('|').map(x => x.trim()), keys = [...new Set(parts.map(PO.norm))].filter(k => k);
-      return { name: parts[0], keys, pts: 25 + Math.round(75 * (n > 1 ? i / (n - 1) : 0) / 5) * 5 };
+    // An answer that starts with * is a deep cut: something most people would never think of. It always scores 150.
+    const seenKey = new Set(), raws = pr.a.filter(raw => { const k = PO.norm(raw.replace(/^\*/, '').split('|')[0]); if (seenKey.has(k)) return false; seenKey.add(k); return true; });
+    const n = raws.filter(r => r[0] !== '*').length; let i = 0;
+    const list = raws.map((raw) => {
+      const deep = raw[0] === '*', parts = raw.replace(/^\*/, '').split('|').map(x => x.trim()), keys = [...new Set(parts.map(PO.norm))].filter(k => k);
+      return deep ? { name: parts[0], keys, pts: PO.DEEP, deep: true } : { name: parts[0], keys, pts: 25 + Math.round(75 * (n > 1 ? i++ / (n - 1) : 0) / 5) * 5 };
     });
     const owner = {}; for (const e of list) e.keys = e.keys.filter((k, i) => { if (owner[k] && owner[k] !== e) return false; owner[k] = e; return true; });
     for (let i = list.length - 1; i >= 0; i--) if (!list[i].keys.length) list.splice(i, 1);
@@ -37,10 +47,14 @@
     const list = PO.compile(pr), k = PO.norm(text); if (!k) return null;
     for (const e of list) if (e.keys.includes(k)) return e;
     const squash = k.replace(/ /g, ''); for (const e of list) if (e.keys.some(x => x.replace(/ /g, '') === squash)) return e;
-    const tol = k.length >= 9 ? 2 : k.length >= 5 ? 1 : 0; if (!tol) return null;
+    // Spelling slips: 1 letter off for short words, 2 from six letters, 3 from thirteen. Numbers must be exact (GTA 4 is not GTA 5).
+    const tolOf = (len) => len >= 13 ? 3 : len >= 6 ? 2 : len >= 4 ? 1 : 0, digits = (x) => x.replace(/[^0-9]/g, ''), kd = digits(k);
     let best = null, bd = 9, tie = false;
-    for (const e of list) for (const x of e.keys) { const d = PO.lev(k, x); if (d < bd) { bd = d; best = e; tie = false; } else if (d === bd && e !== best) tie = true; }
-    return bd <= tol && !tie ? best : null;
+    for (const e of list) for (const x of e.keys) {
+      if (digits(x) !== kd) continue; const d = PO.lev(k, x); if (d > tolOf(Math.min(k.length, x.length))) continue;
+      if (d < bd) { bd = d; best = e; tie = false; } else if (d === bd && e !== best) tie = true;
+    }
+    return best && !tie ? best : null;
   };
 
   // ---- the game. Two players, host-authoritative.
@@ -73,15 +87,15 @@
     _pop() {
       const p = this.players[this.turn]; p.lives--; this.timeLeft = 0;
       const left = PO.compile(this.prompt).filter(e => !this.used.some(u => u.name === e.name));
-      this.reveal = { loser: this.turn, missed: left.slice(0, 4).concat(left.slice(-4)).filter((e, i, a) => a.indexOf(e) === i).map(e => ({ name: e.name, pts: e.pts })), left: left.length, total: PO.compile(this.prompt).length };
+      this.reveal = { loser: this.turn, missed: left.slice(0, 4).concat(left.slice(-4)).filter((e, i, a) => a.indexOf(e) === i).map(e => ({ name: e.name, pts: e.pts, deep: !!e.deep })), left: left.length, total: PO.compile(this.prompt).length };
       if (p.lives <= 0) { this.phase = 'over'; this.winner = 1 - this.turn; } else this.phase = 'roundEnd';
       this.v++;
     }
-    _score(i, entryName, pts) {
+    _score(i, entryName, pts, deep) {
       const p = this.players[i]; p.score += pts; p.answers++; if (!p.best || pts > p.best.pts) p.best = { name: entryName, pts };
       let gained = false; while (p.score >= p.nextLife) { p.nextLife += this.o.lifeEvery; if (p.lives < this.o.maxLives) { p.lives++; gained = true; } }
-      this.used.push({ name: entryName, by: i, pts }); this.count++;
-      this.feedback = { to: i, kind: 'ok', text: entryName, pts, life: gained };
+      this.used.push({ name: entryName, by: i, pts, deep: !!deep }); this.count++;
+      this.feedback = { to: i, kind: 'ok', text: entryName, pts, life: gained, deep: !!deep };
       const list = PO.compile(this.prompt);
       if (this.used.filter(u => !u.custom).length >= list.length) { this.reveal = { loser: -1, missed: [], left: 0, total: list.length }; this.phase = 'roundEnd'; this.v++; return; }
       this.turn = 1 - this.turn; this._clock(); this.v++;
@@ -94,7 +108,7 @@
         this.feedback = { to: i, kind: 'bad', text: String(text).slice(0, 60) }; this.v++; return 'bad';
       }
       if (this.used.some(u => u.name === e.name)) { this.feedback = { to: i, kind: 'used', text: e.name }; this.v++; return 'used'; }
-      this._score(i, e.name, e.pts); return 'ok';
+      this._score(i, e.name, e.pts, e.deep); return 'ok';
     }
     // "that should count": the other player decides. Clock stops meanwhile.
     challenge(i, text) {

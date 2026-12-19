@@ -17,4 +17,9 @@ const g2 = new PO.Game(['A', 'B'], [PO.DATA.find(p => p.q.startsWith('Pokemon'))
 while (g2.players[0].lives === 2 && i > 0) { g2.answer(g2.turn, list[i--].name); } ok(g2.players[0].lives === 3 || g2.players[1].lives === 3, 'extra life'); ok(g2.players.some(p => p.score >= 600));
 // full random playthroughs never get stuck
 for (let k = 0; k < 300; k++) { const gg = new PO.Game(['A', 'B'], PO.DATA, {}); gg.start(k % 2); let steps = 0; while (gg.phase !== 'over' && steps++ < 5000) { if (gg.phase === 'roundEnd') gg.nextRound(); else { const l = PO.compile(gg.prompt).filter(e => !gg.used.some(u => u.name === e.name)); if (Math.random() < .8 && l.length) gg.answer(gg.turn, l[Math.floor(Math.random() * l.length)].name); else gg.tick(30); } } ok(gg.phase === 'over', 'game ends'); JSON.stringify(gg.snapshot()); }
+// spelling slips
+ok(PO.match(cars, 'mercedez bens').name === 'Mercedes-Benz', 'two letters off'); ok(PO.match(cars, 'porshce').name === 'Porsche', 'swapped letters'); ok(PO.match(cars, 'volkzwagon').name === 'Volkswagen');
+const nums = { t: 'T', q: 'N', a: ['GTA 4|GTA IV', 'GTA 5|GTA V', 'Toy Story 2', 'Toy Story 3', 'Iran', 'Iraq', '*Zanzibar Land'] };
+ok(PO.match(nums, 'gta 6') === null, 'numbers exact'); ok(PO.match(nums, 'toy stori 3').name === 'Toy Story 3'); ok(PO.match(nums, 'irqa').name === 'Iraq'); ok(PO.match(nums, 'irak') === null, 'tie gives nothing'); ok(PO.match(nums, 'ira') === null);
+const deep = PO.compile(nums).find(e => e.name === 'Zanzibar Land'); ok(deep.deep && deep.pts === 150, 'deep cut'); ok(PO.compile(nums)[5].pts === 100, 'normal scale ignores deep cuts');
 console.log('engine tests passed:', n);

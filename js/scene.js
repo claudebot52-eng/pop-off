@@ -16,7 +16,7 @@
       if (i) { c.fillStyle = SKY[i - 1]; for (let x = 0; x < W; x += 2) { c.fillRect(x, y0, 1, 1); c.fillRect(x + 1, y0 + 1, 1, 1); } }
     }
     for (const s of stars) { const a = still ? 1 : .5 + .5 * Math.sin(t / 900 + s.p); if (a < .35) continue; c.fillStyle = a > .8 ? '#fff6dc' : '#b79fd6'; const x = Math.floor(s.x * W), y = Math.floor(s.y * hz); c.fillRect(x, y, 1, 1); if (s.big && a > .8) { c.fillRect(x - 1, y, 3, 1); c.fillRect(x, y - 1, 1, 3); } }
-    const sx = Math.round(W * .7), sr = Math.round(W * .2); c.fillStyle = '#fff0b8';                                     // low sun
+    const sx = Math.round(W * .7), sr = Math.round(Math.min(W * .2, H * .13)); c.fillStyle = '#fff0b8';                                     // low sun
     for (let y = -sr; y <= 0; y++) { const w = Math.round(Math.sqrt(sr * sr - y * y)); c.fillRect(sx - w, hz + y, w * 2, 1); }
     const dune = (col, base, amp, f, ph) => { c.fillStyle = col; for (let x = 0; x < W; x++) { const y = Math.round(base - amp * Math.sin(x / W * f + ph) - amp * .4 * Math.sin(x / W * f * 2.3 + ph * 2)); c.fillRect(x, y, 1, H - y); } };
     dune('#8a2c6c', hz + 1, H * .018, 5, 1); dune('#541c5c', hz + H * .05, H * .028, 4, 3.4);

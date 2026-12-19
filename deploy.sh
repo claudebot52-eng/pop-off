@@ -6,7 +6,7 @@ node tests/lint.js | tail -1
 node tests/engine.test.js
 gh auth status >/dev/null 2>&1 || { echo "Run: gh auth login"; exit 1; }
 v=$(date +%Y%m%d%H%M)
-sed -i '' -E "s/\?v=[0-9]+/?v=$v/g" index.html
+python3 tests/tags.py "$v"
 [ -d .git ] || git init -q -b main
 git add -A
 git commit -q -m "deploy: $v" || true

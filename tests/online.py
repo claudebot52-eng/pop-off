@@ -19,8 +19,8 @@ with sync_playwright() as p:
     def turn(): return host().evaluate("PO.debug.snap.turn")
     def answers(n): return host().evaluate(f"PO.compile(PO.debug.game.prompt).filter(e => !PO.debug.game.used.some(u => u.name === e.name)).slice(0,{n}).map(e => e.name)")
     for i in range(5):
-        pg = pages()[turn()]; pg.wait_for_selector("#ans", timeout=8000); pg.fill("#ans", answers(1)[0]); pg.press("#ans", "Enter"); time.sleep(.6)
-    t = turn(); pg = pages()[t]; pg.wait_for_selector("#ans"); pg.type("#ans", "zzz wrong", delay=30); time.sleep(.5); pg.press("#ans", "Enter"); time.sleep(.5)
+        pg = pages()[turn()]; pg.wait_for_selector("#go:not([disabled])", timeout=8000); pg.fill("#ans", answers(1)[0]); pg.press("#ans", "Enter"); time.sleep(.6)
+    t = turn(); pg = pages()[t]; pg.wait_for_selector("#go:not([disabled])"); pg.type("#ans", "zzz wrong", delay=30); time.sleep(.5); pg.press("#ans", "Enter"); time.sleep(.5)
     pg.click("#chal"); time.sleep(.7); pages()[1 - t].click("#yes"); time.sleep(.6)
     print("used on host", A.evaluate("PO.debug.snap.used.length"), "on guest", B.evaluate("PO.debug.snap.used.length"))
     A.evaluate("PO.debug.game.timeLeft = 0.3"); time.sleep(1.2); print("phase", B.evaluate("PO.debug.snap.phase"), "lives", B.evaluate("PO.debug.snap.players.map(p=>p.lives)"))
@@ -29,7 +29,7 @@ with sync_playwright() as p:
     t0 = time.time(); B.goto(URL + "?g=" + room); both(); print("guest reopened, auto-rejoined in %.1fs, same game: %s" % (time.time() - t0, A.evaluate("PO.debug.snap.round") == 2))
     # host closes the app and opens it again: the other phone takes over, both end up linked again
     t0 = time.time(); A.goto(URL); time.sleep(1); both(60000); print("host reopened, both linked again in %.1fs, modes: %s %s" % (time.time() - t0, A.evaluate("PO.debug.mode"), B.evaluate("PO.debug.mode")))
-    pg = pages()[turn()]; pg.wait_for_selector("#ans", timeout=8000); pg.fill("#ans", answers(1)[0]); pg.press("#ans", "Enter"); time.sleep(.8); print("answer after takeover reached both:", A.evaluate("PO.debug.snap.used.length"), B.evaluate("PO.debug.snap.used.length"))
+    pg = pages()[turn()]; pg.wait_for_selector("#go:not([disabled])", timeout=8000); pg.fill("#ans", answers(1)[0]); pg.press("#ans", "Enter"); time.sleep(.8); print("answer after takeover reached both:", A.evaluate("PO.debug.snap.used.length"), B.evaluate("PO.debug.snap.used.length"))
     # both open at the same moment
     t0 = time.time(); A.goto(URL); B.goto(URL); both(60000); print("both opened together, linked in %.1fs, modes: %s %s" % (time.time() - t0, A.evaluate("PO.debug.mode"), B.evaluate("PO.debug.mode")))
     A.screenshot(path=f"{out}/p3_game.png"); print("errors:", errs[:5]); b.close()
