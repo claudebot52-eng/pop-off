@@ -141,7 +141,8 @@
   const RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081'];
   const CID = store.get('cid', '') || (() => { const v = Math.random().toString(36).slice(2, 12); store.set('cid', v); return v; })();
   const SESSION = Math.random().toString(36).slice(2, 8);
-  let links = [], peers = {}, outN = 0, inN = {}, hb = 0, netAt = 0, lastState = 0, syncAt = 0, hat = 0, cdAt = 0, cdN = 0, lobbyKey = '';
+  let links = [], peers = {}, outN = 0, inN = {}, hb = 0, netAt = 0, lastState = 0, syncAt = 0, hat = 0, cdAt = 0, cdN = 0, lobbyKey = '', lastGid = '';
+  const usedCfg = {};      // settings stamp of each device that the running game already reflects; a newer stamp means that player changed the rules
   const topic = (k) => 'popoff3/' + S.room + '/' + k;
   function pub(k, m, qos) { m.f = CID; m.s = SESSION; m.n = ++outN; const body = JSON.stringify(m); for (const c of links) if (c.connected) { try { c.publish(topic(k), body, { qos: qos || 0 }); } catch (e) { } } }
   const present = () => { const now = performance.now(); return Object.values(peers).filter(p => now - p.seen < 5000).sort((a, b) => a.joined - b.joined); };
@@ -165,6 +166,9 @@
     if (S.mode !== 'net') return; const now = performance.now(), here = present(), other = here.filter(p => p.host).sort((a, b) => b.hat - a.hat || (a.id < b.id ? -1 : 1))[0];
     if (S.host && other && (other.hat > hat || (other.hat === hat && other.id < CID))) { S.host = false; S.game = null; cdAt = 0; }                 // two hosts: step down
     else if (!S.host && !other && here.length && netAt && now - netAt > 1500 && here.every(p => p.id > CID)) takeOver(here);
+    if (!S.host && S.snap && S.snap.gid !== lastGid) { lastGid = S.snap.gid; here.forEach(p => { usedCfg[p.id] = p.cfgAt; }); }   // a new game reflects everyone's settings
+    const chg = S.host && S.game ? here.find(p => p.cfgAt > (usedCfg[p.id] || 0)) : null;
+    if (chg) { toast(chg.name + ' changed the settings. New game.'); startNet(); }                    // someone went back, changed the rules and returned
     if (S.host && !S.game) {                         // lobby: start by itself a few seconds after the last arrival
       if (!here.length) cdAt = 0; else { if (here.length !== cdN || !cdAt) { cdN = here.length; cdAt = now + 3000; } if (now >= cdAt) { cdAt = 0; startNet(); } }
     }
@@ -187,6 +191,7 @@
   function startNet() {
     const here = present().slice(0, 3), all = [{ name: S.name || 'Host', id: CID, av: S.av, taunt: S.taunt, cfg: S.cfg, cfgAt: S.cfgAt }].concat(here);
     const cfg = all.slice().sort((a, b) => (b.cfgAt || 0) - (a.cfgAt || 0))[0].cfg || S.cfg;
+    here.forEach(p => { usedCfg[p.id] = p.cfgAt; });
     S.linked = true; begin(all.map(p => ({ name: p.name, id: p.id, av: p.av, taunt: p.taunt })), cfg); hello();
   }
   function onMsg(t, buf) {
@@ -196,6 +201,7 @@
     if (kind === 'hi') {
       const o = peers[m.f], back = !o || now - o.seen > 5000;
       peers[m.f] = { id: m.f, name: String(m.name || 'Friend').slice(0, 16), av: (+m.av || 0) % 4, taunt: String(m.taunt || '').slice(0, 40), cfg: cleanCfg(m.cfg), cfgAt: +m.cfgAt || 0, host: !!m.h, hat: +m.hat || 0, cd: +m.cd || 0, seen: now, joined: o ? o.joined : now };
+      if (!(m.f in usedCfg)) usedCfg[m.f] = peers[m.f].cfgAt;
       if (back) { if (S.screen === 'game' && o) toast(peers[m.f].name + ' is back'); hello(); beat(); if (S.host && g) pubState(g.snapshot()); }
     } else if (kind === 'bye') {
       const o = peers[m.f]; delete peers[m.f]; if (o && S.screen === 'game') toast(o.name + ' left');
