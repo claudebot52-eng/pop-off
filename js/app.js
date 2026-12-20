@@ -338,7 +338,7 @@
       return `<div class="pl p${i} ${on ? 'turn' : ''} ${p.lives <= 0 ? 'dead' : ''}"><div class="nm">${esc(p.name)}${!local && i === S.me ? '<i>you</i>' : ''}</div>${hearts(p.lives)}<div class="sc">${p.score} pts${s.o.streak && p.streak ? `<em>${p.streak}/3</em>` : ''}</div><div class="bar"><i style="width:${Math.round(into * 100)}%"></i></div></div>`; };
     $('g-pl').className = 'players' + (n > 2 ? ' many' : ''); $('g-pl').innerHTML = s.players.map(pl).join('');
     const flag = s.pic && s.target && /^[a-z]{2}$/.test(s.target.code || '') ? `<img class="flag" src="img/flags/${s.target.code}.png" alt="Flag to name">` : '';
-    const prHtml = `<div class="tp"><span>${esc(s.topic)}</span><span>Round ${s.round}</span><span>${s.used.length} said</span></div><div class="q ${flag ? 'pic' : ''}"><span>${esc(s.q)}</span>${flag}</div>`;
+    const prHtml = `<div class="tp"><span>${esc(s.topic)}</span><span>Round ${s.round}</span><span>${s.used.length} said</span></div><div class="q ${flag ? 'pic' : ''}"><span>${flag && ['roundEnd', 'over', 'pick'].includes(s.phase) ? `It was <b class="was">${esc(s.target.name)}</b>` : esc(s.q)}</span>${flag}</div>`;
     if ($('g-pr').dataset.h !== prHtml) { $('g-pr').dataset.h = prHtml; $('g-pr').innerHTML = prHtml; }
     $('g-side').innerHTML = s.phase === 'steal' ? '<b class="hot">Steal!</b>' : s.phase === 'turn' && s.frozen > 0 ? '<b class="ice">Frozen</b>' : s.sudden && s.phase === 'turn' ? '<b class="hot">Sudden death</b>' : '';
     const fb = s.feedback, forMe = fb && (local || fb.to === S.me); let h = '';

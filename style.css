@@ -125,3 +125,5 @@ body.kb .mid, body.kb .mid.tothem, body.kb .mid.tome { transform: none; justify-
 body.kb .fb { min-height: 24px; margin: 1px 0; } body.kb .fb .m { padding: 2px 8px; font-size: 12px; } body.kb .fb .m.good b { font-size: 19px; } body.kb .fb .m.good em { font-size: 17px; }
 body.kb .tools { padding: 1px 0; } body.kb button.pw { font-size: 16px; padding: 2px 8px; } body.kb .peek { max-height: 48px; font-size: 12px; }
 body.kb .entry { padding: 3px 0 2px; gap: 7px; } body.kb .entry input { padding: 9px 10px; } body.kb .entry button { padding: 0 14px; }
+
+.prompt .q .was { display: block; font: 400 34px/1 var(--px); color: var(--p0d); } body.kb .prompt .q .was { font-size: 24px; }
