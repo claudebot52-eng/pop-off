@@ -16,7 +16,7 @@
   S.cfg = Object.assign({ topics: store.get('topics', null) || allTopics.slice(), speed: store.get('speed', 1), lives: store.get('lives', 2), steal: true, power: true, streak: true, sudden: true, pick: true, pics: true }, store.get('cfg', {}));
   S.cfgAt = store.get('cfgAt', 0);
   function cleanCfg(c) {
-    c = c && typeof c === 'object' ? c : {}; const t = (Array.isArray(c.topics) ? c.topics : []).filter(x => allTopics.includes(x)), o = { topics: t.length ? t : allTopics.slice(), speed: SPEEDS[c.speed] ? +c.speed : 1, lives: [2, 3, 4].includes(c.lives) ? c.lives : 2 };
+    c = c && typeof c === 'object' ? c : {}; const t = (Array.isArray(c.topics) ? c.topics : []).filter(x => allTopics.includes(x)), o = { topics: t.length ? t : allTopics.slice(), speed: SPEEDS[c.speed] ? +c.speed : 1, lives: [2, 3, 4, 5].includes(c.lives) ? c.lives : 2 };
     for (const [k] of RULES) o[k] = !!c[k]; return o;
   }
   S.cfg = cleanCfg(S.cfg);
@@ -30,6 +30,15 @@
   async function share() { const url = inviteUrl(); try { if (navigator.share) await navigator.share({ title: 'Pop Off', text: 'Our Pop Off game. Open it and we are connected.', url }); else { await navigator.clipboard.writeText(url); toast('Link copied. Send it to your friends.'); } } catch (e) { } }
   function applyLayout() { document.body.classList.toggle('pc', S.layout === 'pc' || (S.layout === 'auto' && innerWidth >= 900)); }
   applyLayout(); addEventListener('resize', applyLayout);
+  // Phone keyboard: size the game to the part of the screen that is still visible, so the question stays above the keyboard.
+  const vv = window.visualViewport;
+  function fit() {
+    const h = vv ? vv.height : innerHeight, r = document.documentElement, kb = !document.body.classList.contains('pc') && !!document.getElementById('ans') && h < 560;
+    r.style.setProperty('--vh', Math.round(h) + 'px'); r.style.setProperty('--vtop', Math.round(vv ? vv.offsetTop : 0) + 'px');
+    if (kb !== document.body.classList.contains('kb')) document.body.classList.toggle('kb', kb);
+  }
+  if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
+  addEventListener('resize', fit); addEventListener('focusin', () => setTimeout(fit, 60)); addEventListener('focusout', () => setTimeout(fit, 60)); fit();
 
   // ---- sound + buzz
   let ac = null; const actx = () => (ac = ac || new (window.AudioContext || window.webkitAudioContext)());
@@ -61,7 +70,7 @@
   const poolOf = (topics) => { const l = PO.DATA.filter(p => topics.includes(p.t)); return l.length ? l : PO.DATA; };
   const owner = () => S.mode !== 'net' || S.host;
   function begin(players, cfg) {
-    cfg = cfg || S.cfg; const sp = SPEEDS[cfg.speed] || SPEEDS[1], o = { lives: cfg.lives, baseTime: sp.base, minTime: sp.min, topics: cfg.topics, picsOn: !!cfg.pics, pics: cfg.pics ? PO.PICS : [] };
+    cfg = cfg || S.cfg; const sp = SPEEDS[cfg.speed] || SPEEDS[1], o = { lives: cfg.lives, maxLives: Math.max(5, cfg.lives + 1), baseTime: sp.base, minTime: sp.min, topics: cfg.topics, picsOn: !!cfg.pics, pics: cfg.pics ? PO.PICS : [] };
     for (const [k] of RULES) if (k !== 'pics') o[k] = !!cfg[k];
     S.game = new PO.Game(players, poolOf(cfg.topics), o); S.game.start(Math.floor(Math.random() * players.length)); S.draft = ''; hat = Date.now(); push();
   }
@@ -262,7 +271,7 @@
       ${rr || rb ? `<label>Record</label>${rr ? `<div class="sub small">With friends</div>${rr}` : ''}${rb ? `<div class="sub small">Against the computer</div>${rb}` : ''}` : ''}
       </div><div class="panel">
       <label>Speed</label><div class="seg" id="speed">${SPEEDS.map((s, i) => `<div data-i="${i}" class="${i === S.cfg.speed ? 'on' : ''}">${s.n}<small>${s.base} seconds</small></div>`).join('')}</div>
-      <label>Lives</label><div class="seg" id="lives">${[2, 3, 4].map(n => `<div data-i="${n}" class="${n === S.cfg.lives ? 'on' : ''}">${n}</div>`).join('')}</div>
+      <label>Lives</label><div class="seg" id="lives">${[2, 3, 4, 5].map(n => `<div data-i="${n}" class="${n === S.cfg.lives ? 'on' : ''}">${n}</div>`).join('')}</div>
       <label>Rules</label><div class="togs" id="rules">${RULES.map(([k, n, d]) => `<div class="tog ${S.cfg[k] ? 'on' : ''}" data-k="${k}" role="switch" aria-checked="${!!S.cfg[k]}" tabindex="0"><div><b>${n}</b><small>${d}</small></div><i>${S.cfg[k] ? 'On' : 'Off'}</i></div>`).join('')}</div>
       <label>Screen</label><div class="seg" id="layout">${[['auto', 'Auto'], ['phone', 'Phone'], ['pc', 'PC']].map(([k, n]) => `<div data-i="${k}" class="${k === S.layout ? 'on' : ''}">${n}</div>`).join('')}</div>
       <label>Topics <span id="tall" class="linkish">all / none</span></label>
